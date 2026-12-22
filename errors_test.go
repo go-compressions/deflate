@@ -150,8 +150,7 @@ func TestNonEOFReadError(t *testing.T) {
 }
 
 func TestTruncationSweep(t *testing.T) {
-	// This byte-by-byte sweep is O(n^2); skip it under -short (used by the
-	// qemu-emulated CI lanes, which validate big-endian correctness instead).
+	// This byte-by-byte sweep is O(n^2); skip it under -short.
 	if testing.Short() {
 		t.Skip("skipping exhaustive truncation sweep under -short")
 	}
