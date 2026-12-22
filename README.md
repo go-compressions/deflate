@@ -199,13 +199,15 @@ few KiB, trees dominating), each decoded by one reader reset per stream. AMD Ryz
 | `compress/flate` | ~120 | 29.1 | 27311 |
 
 On large streams (512 KiB, same host, `NewReader` against `compress/flate`):
-`text` 1.44 against 0.35 GiB/s, `json` 3.4–4.0 against 0.80–0.94, `binary` 1.50
-against 0.62, `repetitive` **9.8–10.3 against 8.3–9.2 GiB/s (~1.15×)**. The
-`repetitive` pair and our `text` figure were measured for v0.4.1 (#26); the
-others come from v0.4.0 runs. v0.4.1 copies long matches with doubling `copy()`
-calls: +53 % on `repetitive`, which was 0.72× `compress/flate` in v0.4.0, at the
-cost of about 3 % on `text` — probably a code-layout effect (it remains with the
-new path disabled), not proven.
+`text` 1.62 against 0.35 GiB/s, `json` 3.6 against 0.80–0.94, `binary` 1.53
+against 0.62, `repetitive` **10.3 against 8.3–9.2 GiB/s (~1.15×)**. Our figures
+were measured for v0.4.2 (#28), the `compress/flate` ones in earlier runs.
+v0.4.1 copies long matches with doubling `copy()` calls: +53 % on `repetitive`,
+which was 0.72× `compress/flate` in v0.4.0. v0.4.2 removes most bounds checks
+from the fast decode loop (its condition already proves the margins; the loop
+now indexes fixed-size array views): against v0.4.1, `text` −11 % time, `json`
+−8 %, `binary` −2.5 %, `repetitive` unchanged, two interleaved rounds against a
+clean clone of the tag.
 
 Reproduce: `go test -run=^$ -bench=SmallStreams -cpu 1 . ./zlib`
 (`BenchmarkSmallStreams` in `reset_test.go` and `zlib/zlib_test.go`); add
