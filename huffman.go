@@ -10,10 +10,20 @@ var errOversubscribed = errors.New("deflate: oversubscribed Huffman code")
 // (as in zlib's puff.c): it is small, allocation-light and easy to reason
 // about. count[n] is the number of codes of length n; symbols are the alphabet
 // symbols ordered by (length, symbol).
+//
+// symbol always points into the store of the decoder that build() last ran on.
+// A struct copy (readBlock copies the shared fixed decoders) carries its own
+// store, and build() writes only into the receiver's store, so it never
+// scribbles over the decoder the copy was taken from.
 type huffDecoder struct {
 	count  [maxCodeLen + 1]uint16
 	symbol []uint16
+	store  [maxHuffSyms]uint16
 }
+
+// maxHuffSyms is the largest alphabet a decoder holds: 288 literal/length
+// symbols (HLIT can name up to 288, and the fixed code has 288).
+const maxHuffSyms = 288
 
 // build constructs a decoder from per-symbol code lengths (0 = symbol unused).
 // It rejects over-subscribed code sets but permits incomplete ones, which the
@@ -45,21 +55,20 @@ func (h *huffDecoder) build(lengths []int) error {
 	for l := 1; l <= maxCodeLen; l++ {
 		offs[l+1] = offs[l] + h.count[l]
 	}
-	// Always allocate a fresh backing array. build() is called on decoders that
-	// may be shallow struct copies of the shared package-global fixed decoders
-	// (see readBlock, BTYPE=01), so reusing an existing slice in place would
-	// scribble over fixedLit/fixedDist process-globally — corrupting every later
-	// fixed-Huffman decode, including in other (possibly concurrent) readers.
-	h.symbol = make([]uint16, len(lengths))
+	// Write into h's own store, never through h.symbol: build() runs on decoders
+	// that were struct copies of the shared package-global fixed decoders (see
+	// readBlock, BTYPE=01), whose symbol still points into fixedLit/fixedDist.
+	// Writing through it would corrupt every later fixed-Huffman decode,
+	// including in other (possibly concurrent) readers.
 	n := 0
 	for sym, l := range lengths {
 		if l != 0 {
-			h.symbol[offs[l]] = uint16(sym)
+			h.store[offs[l]] = uint16(sym)
 			offs[l]++
 			n++
 		}
 	}
-	h.symbol = h.symbol[:n]
+	h.symbol = h.store[:n]
 	return nil
 }
 
@@ -83,7 +92,9 @@ func (h *huffDecoder) complete(allowEmpty bool) error {
 		return nil
 	}
 	if len(h.symbol) == 1 && h.count[1] == 1 {
-		h.symbol = append(h.symbol, h.symbol[0])
+		h.store[1] = h.symbol[0]
+		h.store[0] = h.symbol[0]
+		h.symbol = h.store[:2]
 		h.count[1] = 2
 		return nil
 	}

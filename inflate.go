@@ -30,6 +30,7 @@ type reader struct {
 
 	litHuff  huffDecoder
 	distHuff huffDecoder
+	clHuff   huffDecoder // code-length code of a dynamic header, kept for reuse
 
 	final   bool  // last block already started
 	inBlock bool  // a Huffman block was interrupted to let Read drain buf
@@ -240,7 +241,7 @@ func (z *reader) dynamicTables() error {
 		}
 		clLengths[codeLengthOrder[i]] = int(v)
 	}
-	var clHuff huffDecoder
+	clHuff := &z.clHuff
 	if err := clHuff.build(clLengths[:]); err != nil {
 		return err
 	}
@@ -248,9 +249,12 @@ func (z *reader) dynamicTables() error {
 		return err
 	}
 
-	lengths := make([]int, nlit+ndist)
+	// HLIT names at most 288 literal/length codes, HDIST at most 32 distance
+	// codes. A local array, zeroed here: symbol 17 and 18 leave runs of zeros.
+	var lengthsBuf [maxHuffSyms + 32]int
+	lengths := lengthsBuf[:nlit+ndist]
 	for n := 0; n < len(lengths); {
-		sym, err := z.decode(&clHuff)
+		sym, err := z.decode(clHuff)
 		if err != nil {
 			return err
 		}

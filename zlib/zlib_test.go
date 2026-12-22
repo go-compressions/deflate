@@ -124,7 +124,8 @@ func TestErrors(t *testing.T) {
 	}{
 		{"empty", nil, nil, io.ErrUnexpectedEOF},
 		{"one byte", good[:1], nil, io.ErrUnexpectedEOF},
-		{"method", []byte{0x79, 0x9c}, nil, ErrHeader},
+		// 0x7918 = 31×1000: FCHECK holds, only the method (9, not 8) is wrong.
+		{"method", []byte{0x79, 0x18}, nil, ErrHeader},
 		{"window", []byte{0x88, 0x1c}, nil, ErrHeader},
 		{"fcheck", flip(good, 1), nil, ErrHeader},
 		{"no trailer", good[:len(good)-4], nil, io.ErrUnexpectedEOF},

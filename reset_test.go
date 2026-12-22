@@ -309,6 +309,59 @@ func TestResetAllocs(t *testing.T) {
 	}
 }
 
+// TestResetAllocsByteSource: the bit-at-a-time decoder, which reads a bare
+// io.ByteReader or a bufio.Reader too small to peek a dynamic header, allocates
+// nothing per stream either. Its dynamic block headers used to allocate four
+// times (three symbol tables and the code lengths); only streams whose first
+// block is dynamic are counted, so fixed-Huffman data cannot hide that.
+func TestResetAllocsByteSource(t *testing.T) {
+	objs, streams, _ := smallStreams(t, 200)
+	var dynamic [][]byte
+	for _, s := range streams {
+		if len(s) > 0 && s[0]>>1&3 == 2 {
+			dynamic = append(dynamic, s)
+		}
+	}
+	if len(dynamic) < len(objs)/4 {
+		t.Fatalf("only %d of %d streams start with a dynamic block", len(dynamic), len(objs))
+	}
+	buf := make([]byte, 64<<10)
+	pr := bytes.NewReader(nil)
+	small := bufio.NewReaderSize(pr, 16)
+	for _, src := range []struct {
+		name  string
+		r     io.Reader
+		reset func(s []byte)
+	}{
+		{"bare io.ByteReader", bareBytes{pr}, func(s []byte) { pr.Reset(s) }},
+		{"16-byte bufio.Reader", small, func(s []byte) { pr.Reset(s); small.Reset(pr) }},
+	} {
+		z := NewReader(bytes.NewReader(nil))
+		decodeAll := func() {
+			for _, s := range dynamic {
+				src.reset(s)
+				z.(Resetter).Reset(src.r, nil)
+				if !z.(*decompressor).slow {
+					t.Fatalf("%s: read by the table decoder", src.name)
+				}
+				for {
+					_, err := z.Read(buf)
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						t.Fatalf("%s: %v", src.name, err)
+					}
+				}
+			}
+		}
+		decodeAll() // the first reset allocates the window, once per reader
+		if allocs := testing.AllocsPerRun(5, decodeAll); allocs != 0 {
+			t.Errorf("%s: %v allocations for %d streams", src.name, allocs, len(dynamic))
+		}
+	}
+}
+
 // BenchmarkSmallStreams decodes a pack of small streams, one after another, as
 // a git object reader does: one reader reset per stream over one bufio.Reader.
 func BenchmarkSmallStreams(b *testing.B) {
