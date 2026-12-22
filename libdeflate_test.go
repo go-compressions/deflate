@@ -87,7 +87,9 @@ func committedSeeds(t *testing.T) [][]byte {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The stream is the first argument; a target may take more.
 		_, rest, _ := strings.Cut(string(b), "\n")
+		rest, _, _ = strings.Cut(rest, "\n")
 		rest = strings.TrimSpace(rest)
 		rest = strings.TrimSuffix(strings.TrimPrefix(rest, "[]byte("), ")")
 		s, err := strconv.Unquote(rest)

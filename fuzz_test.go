@@ -45,7 +45,7 @@ func FuzzReader(f *testing.F) {
 		for total := 0; total < 1<<22; {
 			k, err := r.Read(buf)
 			total += k
-			if rd, ok := r.(*streamReader); ok && rd.bufs != nil && rd.s.op > streamOutSize {
+			if rd := streamOf(r); rd != nil && rd.bufs != nil && rd.s.op > streamOutSize {
 				t.Fatalf("decoder holds %d bytes", rd.s.op)
 			}
 			if err != nil {

@@ -16,9 +16,9 @@ type huffDecoder struct {
 }
 
 // build constructs a decoder from per-symbol code lengths (0 = symbol unused).
-// It rejects over-subscribed code sets but permits incomplete ones (an
-// incomplete code is only ever reached by corrupt input, which decode() then
-// reports).
+// It rejects over-subscribed code sets but permits incomplete ones, which the
+// fixed distance code is; a code read from a dynamic header then goes through
+// complete().
 func (h *huffDecoder) build(lengths []int) error {
 	for i := range h.count {
 		h.count[i] = 0
@@ -61,6 +61,33 @@ func (h *huffDecoder) build(lengths []int) error {
 	}
 	h.symbol = h.symbol[:n]
 	return nil
+}
+
+// complete holds a code read from a dynamic block header to the rule of zlib,
+// libdeflate and buildTable: a code must be complete, except a single codeword
+// of length 1, which then decodes from both bit values, and, when allowEmpty,
+// the empty code. The fixed codes are built without it: their distance code is
+// incomplete by definition (30 of 32 codewords).
+func (h *huffDecoder) complete(allowEmpty bool) error {
+	if len(h.symbol) == 0 {
+		if allowEmpty {
+			return nil
+		}
+		return ErrHuffman
+	}
+	left := 1
+	for l := 1; l <= maxCodeLen; l++ {
+		left = left<<1 - int(h.count[l])
+	}
+	if left == 0 {
+		return nil
+	}
+	if len(h.symbol) == 1 && h.count[1] == 1 {
+		h.symbol = append(h.symbol, h.symbol[0])
+		h.count[1] = 2
+		return nil
+	}
+	return ErrHuffman
 }
 
 // huffEncoder holds canonical Huffman codes for one alphabet. code[sym] is the

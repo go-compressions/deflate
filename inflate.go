@@ -55,15 +55,11 @@ const pendingLimit = 1 << 16
 // a following stream), when r is a *bufio.Reader, a *bytes.Reader or a
 // *strings.Reader; any other io.ByteReader is read a byte at a time, slowly,
 // for the same reason.
+//
+// The returned ReadCloser also implements [Resetter], so one reader can decode
+// many streams without allocating.
 func NewReader(r io.Reader) io.ReadCloser {
-	if _, ok := r.(io.ByteReader); ok {
-		_, peek := r.(peeker)
-		_, seek := r.(io.Seeker)
-		if !peek && !seek {
-			return newByteReader(r.(io.ByteReader))
-		}
-	}
-	return newStreamReader(r)
+	return NewReaderDict(r, nil)
 }
 
 // newByteReader is the bit-at-a-time decoder, the only one that reads a bare
@@ -72,7 +68,15 @@ func newByteReader(br io.ByteReader) *reader {
 	return &reader{src: br, buf: make([]byte, 0, windowSize)}
 }
 
-func (z *reader) Close() error { return nil }
+// Close drops undelivered output; later reads fail with errClosed, as the
+// table decoder's do (io.EOF once the stream was read to its end).
+func (z *reader) Close() error {
+	z.rpos = len(z.buf)
+	if z.err == nil {
+		z.err = errClosed
+	}
+	return nil
+}
 
 // moreBits pulls one byte into the accumulator.
 func (z *reader) moreBits() error {
@@ -240,6 +244,9 @@ func (z *reader) dynamicTables() error {
 	if err := clHuff.build(clLengths[:]); err != nil {
 		return err
 	}
+	if err := clHuff.complete(false); err != nil {
+		return err
+	}
 
 	lengths := make([]int, nlit+ndist)
 	for n := 0; n < len(lengths); {
@@ -293,7 +300,13 @@ func (z *reader) dynamicTables() error {
 	if err := z.litHuff.build(lengths[:nlit]); err != nil {
 		return err
 	}
-	return z.distHuff.build(lengths[nlit:])
+	if err := z.litHuff.complete(false); err != nil {
+		return err
+	}
+	if err := z.distHuff.build(lengths[nlit:]); err != nil {
+		return err
+	}
+	return z.distHuff.complete(true)
 }
 
 // huffmanBlock decodes literals and back-references until end-of-block.
