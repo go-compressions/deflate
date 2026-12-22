@@ -32,6 +32,9 @@ const (
 	// Output bytes one iteration can write: two literals, a longest match and
 	// the overrun of the five-word copy.
 	fastWriteMargin = 2 + maxMatch + 5*8 - 1
+	// Matches longer than this are copied by doubling copy() calls rather than
+	// the inline word loop, whose call-free start wins on short matches.
+	longMatch = 64
 
 	// Past this many implicit zero bytes the input is declared truncated.
 	maxOverread = 8
@@ -438,6 +441,15 @@ loop:
 				bitsleft |= 56
 
 				switch {
+				case length > longMatch && offset >= 8:
+					// Long match: grow the copied run by doubling, as each pass
+					// may read everything written so far (the run repeats with
+					// period offset, so the source stays at srcI). copy() moves
+					// wide vectors where the word loop below moves 8 bytes at a
+					// time.
+					for d := dstI; d < op; {
+						d += copy(out[d:op], out[srcI:d])
+					}
 				case offset >= 8:
 					dw := out[dstI : dstI+24]
 					sw := out[srcI : srcI+24]
