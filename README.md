@@ -74,8 +74,14 @@ err = zr.(zlib.Resetter).Reset(next, nil)
 A corrupt deflate stream fails with this module's sentinel errors
 (`deflate.ErrHuffman`, `ErrDistance`, `ErrCodeLength`, `ErrStored`, `ErrHeader`),
 not a `flate.CorruptInputError`: test them with `errors.Is`. One deliberate
-difference from `compress/flate`: a Huffman code with a single length-1 codeword
-is accepted, as C zlib accepts it.
+difference from `compress/flate` and C zlib: a Huffman code reduced to a single
+length-1 codeword is accepted by all three, but when the block later reads it with
+the bit value 1, they stop with a corruption error while this package decodes the
+lone symbol, as libdeflate does.
+
+"Allocates nothing" is asserted by `testing.AllocsPerRun` with the garbage
+collector held off; after a collection empties the internal `sync.Pool`, the
+next stream may allocate once to refill it.
 
 ## How it works
 
@@ -171,9 +177,8 @@ that compressed them):
 
 That is about 2.5 to 3 times klauspost/compress on every corpus, and within about
 17 % of libdeflate and zlib (ahead of libdeflate on `synth-l9`). **Streaming
-`NewReader` (v0.3.0)** now runs the same table decoder. Its throughput has not been
-re-measured: the benchmark host stayed above the load limit, so no timing is
-published. What was measured exactly is allocation per full read of a 512 KiB stream
+`NewReader` (v0.3.0)** runs the same table decoder; its throughput is in the next
+table (measured for v0.4.0). Allocation per full read of a 512 KiB stream
 (4 MiB for `gosrc`), v0.2.0 against v0.3.0: `text` 390 KB / 39 allocs against
 138 KB / 3, `json` 384 KB / 31 against 12 KB / 3, `binary` 373 KB / 19 against
 12 KB / 3, `repetitive` 373 KB / 19 against 138 KB / 3, `gosrc` 569 KB / 251 against
@@ -197,6 +202,11 @@ On large streams (512 KiB, same host, `NewReader` against `compress/flate`):
 `text` 1.50 against 0.35 GiB/s, `json` 3.4–4.0 against 0.80–0.94, `binary` 1.50
 against 0.62. **`repetitive` is the exception: 6.5–6.8 against 9.0–9.5 GiB/s
 (0.72×)**, a gap being worked on.
+
+Reproduce: `go test -run=^$ -bench=SmallStreams -cpu 1 . ./zlib`
+(`BenchmarkSmallStreams` in `reset_test.go` and `zlib/zlib_test.go`); add
+`-tags zlibref` (cgo and the C zlib) for the C zlib column. The 512 KiB figures
+come from `BenchmarkDecode` in `bench_test.go`.
 
 **Honest verdict.**
 
