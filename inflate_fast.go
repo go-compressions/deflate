@@ -32,6 +32,9 @@ const (
 	// Output bytes one iteration can write: two literals, a longest match and
 	// the overrun of the five-word copy.
 	fastWriteMargin = 2 + maxMatch + 5*8 - 1
+	// What a match copy may touch from its destination (or its source, which
+	// is behind it): the margin less the two literals that can precede it.
+	copyView = fastWriteMargin - 2
 	// Matches longer than this are copied by doubling copy() calls rather than
 	// the inline word loop, whose call-free start wins on short matches.
 	longMatch = 64
@@ -335,6 +338,11 @@ loop:
 			bitsleft |= 56
 			entry := lit[bitbuf&(1<<litTableBits-1)]
 			for in < inFast && op < outFast {
+				// The loop condition proves both margins; one array view of
+				// each per iteration carries that proof to every access below,
+				// which the compiler then checks against constants only.
+				win := (*[fastReadMargin]byte)(src[in : in+fastReadMargin])
+				ow := (*[fastWriteMargin]byte)(out[op : op+fastWriteMargin])
 				saved := bitbuf
 				bitbuf >>= entry & 63
 				bitsleft -= entry
@@ -344,7 +352,7 @@ loop:
 					saved = bitbuf
 					bitbuf >>= entry & 63
 					bitsleft -= entry
-					out[op] = v1
+					ow[0] = v1
 					op++
 					if entry&fLiteral != 0 {
 						v2 := byte(entry >> 16)
@@ -352,15 +360,15 @@ loop:
 						saved = bitbuf
 						bitbuf >>= entry & 63
 						bitsleft -= entry
-						out[op] = v2
+						ow[1] = v2
 						op++
 						if entry&fLiteral != 0 {
 							v3 := byte(entry >> 16)
 							entry = lit[bitbuf&(1<<litTableBits-1)]
-							bitbuf |= binary.LittleEndian.Uint64(src[in:]) << (bitsleft & 63)
+							bitbuf |= binary.LittleEndian.Uint64(win[0:]) << (bitsleft & 63)
 							in += 7 - int((bitsleft>>3)&7)
 							bitsleft |= 56
-							out[op] = v3
+							ow[2] = v3
 							op++
 							continue
 						}
@@ -381,7 +389,7 @@ loop:
 					if entry&fLiteral != 0 {
 						v := byte(entry >> 16)
 						entry = lit[bitbuf&(1<<litTableBits-1)]
-						bitbuf |= binary.LittleEndian.Uint64(src[in:]) << (bitsleft & 63)
+						bitbuf |= binary.LittleEndian.Uint64(win[0:]) << (bitsleft & 63)
 						in += 7 - int((bitsleft>>3)&7)
 						bitsleft |= 56
 						out[op] = v
@@ -399,6 +407,9 @@ loop:
 
 				length := int(entry>>16) + int((saved&(1<<(entry&63)-1))>>((entry>>8)&63))
 
+				// r: input bytes consumed so far in this iteration (at most
+				// one refill, 7 bytes, before the last refill below).
+				r := 0
 				oe := off[bitbuf&(1<<offTableBits-1)]
 				if oe&fExceptional != 0 {
 					if oe&fSubtable == 0 {
@@ -406,8 +417,9 @@ loop:
 						break loop
 					}
 					if uint8(bitsleft) < 39 {
-						bitbuf |= binary.LittleEndian.Uint64(src[in:]) << (bitsleft & 63)
-						in += 7 - int((bitsleft>>3)&7)
+						bitbuf |= binary.LittleEndian.Uint64(win[0:]) << (bitsleft & 63)
+						r = 7 - int((bitsleft>>3)&7)
+						in += r
 						bitsleft |= 56
 					}
 					bitbuf >>= offTableBits
@@ -418,8 +430,9 @@ loop:
 						break loop
 					}
 				} else if uint8(bitsleft) < 32 {
-					bitbuf |= binary.LittleEndian.Uint64(src[in:]) << (bitsleft & 63)
-					in += 7 - int((bitsleft>>3)&7)
+					bitbuf |= binary.LittleEndian.Uint64(win[0:]) << (bitsleft & 63)
+					r = 7 - int((bitsleft>>3)&7)
+					in += r
 					bitsleft |= 56
 				}
 				saved = bitbuf
@@ -436,7 +449,7 @@ loop:
 				op += length
 
 				entry = lit[bitbuf&(1<<litTableBits-1)]
-				bitbuf |= binary.LittleEndian.Uint64(src[in:]) << (bitsleft & 63)
+				bitbuf |= binary.LittleEndian.Uint64(win[r&7:]) << (bitsleft & 63) // r <= 7: the mask only tells the compiler
 				in += 7 - int((bitsleft>>3)&7)
 				bitsleft |= 56
 
@@ -451,14 +464,19 @@ loop:
 						d += copy(out[d:op], out[srcI:d])
 					}
 				case offset >= 8:
-					dw := out[dstI : dstI+24]
-					sw := out[srcI : srcI+24]
+					// dstI is at most two literals past the iteration's start,
+					// so copyView bytes from it (and from srcI, behind it) lie
+					// inside the write margin. The loops below are bounded by
+					// maxMatch, which length never exceeds, so the compiler can
+					// check each index against the view's constant size.
+					dw := (*[copyView]byte)(out[dstI : dstI+copyView])
+					sw := (*[copyView]byte)(out[srcI : srcI+copyView])
 					binary.LittleEndian.PutUint64(dw[0:], binary.LittleEndian.Uint64(sw[0:]))
 					binary.LittleEndian.PutUint64(dw[8:], binary.LittleEndian.Uint64(sw[8:]))
 					binary.LittleEndian.PutUint64(dw[16:], binary.LittleEndian.Uint64(sw[16:]))
-					for i := 24; i < length; i += 40 {
-						dw := out[dstI+i : dstI+i+40]
-						sw := out[srcI+i : srcI+i+40]
+					for i := 24; i < maxMatch && i < length; i += 40 {
+						dw := (*[40]byte)(dw[i : i+40])
+						sw := (*[40]byte)(sw[i : i+40])
 						binary.LittleEndian.PutUint64(dw[0:], binary.LittleEndian.Uint64(sw[0:]))
 						binary.LittleEndian.PutUint64(dw[8:], binary.LittleEndian.Uint64(sw[8:]))
 						binary.LittleEndian.PutUint64(dw[16:], binary.LittleEndian.Uint64(sw[16:]))
@@ -466,19 +484,22 @@ loop:
 						binary.LittleEndian.PutUint64(dw[32:], binary.LittleEndian.Uint64(sw[32:]))
 					}
 				case offset == 1:
+					dw := (*[copyView]byte)(out[dstI : dstI+copyView])
 					v := 0x0101010101010101 * uint64(out[srcI])
-					for i := dstI; i < op; i += 32 {
-						dw := out[i : i+32]
+					for i := 0; i < maxMatch && i < length; i += 32 {
+						dw := (*[32]byte)(dw[i : i+32])
 						binary.LittleEndian.PutUint64(dw[0:], v)
 						binary.LittleEndian.PutUint64(dw[8:], v)
 						binary.LittleEndian.PutUint64(dw[16:], v)
 						binary.LittleEndian.PutUint64(dw[24:], v)
 					}
 				default:
-					for dstI < op {
-						binary.LittleEndian.PutUint64(out[dstI:], binary.LittleEndian.Uint64(out[srcI:]))
-						srcI += offset
-						dstI += offset
+					// Offsets 2..7: each word reads bytes the previous one may
+					// have just written, so the step is the offset.
+					dw := (*[copyView]byte)(out[dstI : dstI+copyView])
+					sw := (*[copyView]byte)(out[srcI : srcI+copyView])
+					for j := 0; j < maxMatch && j < length; j += offset {
+						binary.LittleEndian.PutUint64(dw[j:], binary.LittleEndian.Uint64(sw[j:]))
 					}
 				}
 			}
