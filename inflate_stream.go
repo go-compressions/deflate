@@ -78,19 +78,6 @@ type streamReader struct {
 	err error // sticky; io.EOF at the end of the stream
 }
 
-func newStreamReader(r io.Reader) *streamReader {
-	z := &streamReader{r: r, bufs: streamPool.Get().(*streamBufs)}
-	z.s.stream = true
-	z.s.out = z.bufs.out[:]
-	z.s.limit = len(z.s.out)
-	if pk, ok := r.(peeker); ok {
-		z.pk = pk
-	} else if _, ok := r.(io.ByteReader); ok {
-		z.sk, _ = r.(io.Seeker)
-	}
-	return z
-}
-
 // release returns the buffers once nothing in them is wanted any more.
 func (z *streamReader) release() {
 	if z.bufs != nil {

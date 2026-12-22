@@ -1,0 +1,3 @@
+go test fuzz v1
+[]byte("x\x01\x00\x1d\x01\xe2\xfetree 37ccc69df2fdd1f27ca2d5528da8da2c9061a8a8\nparent f7ff036037d6eef97822f5a8fc104d563222e7db\nparent 33861cf316886088f04222823b663b262fd03588\nauthor A. Developer <dev@example.org> 1726318317 +0100\ncommitter A. Developer <dev@example.org> 1726318833 +0100\n\nencode: bench the README cmd\n\x03\x00s\x85SQ")
+uint8(0)

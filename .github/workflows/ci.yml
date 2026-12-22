@@ -26,11 +26,25 @@ jobs:
         shell: bash
         run: |
           COVERPKG=$(go list ./... | paste -sd, -)
-          go test -covermode=atomic -coverprofile=cov.out -coverpkg=$COVERPKG ./...
+          go test -covermode=atomic -coverprofile=cov.out -coverpkg="$COVERPKG" ./...
           go tool cover -func=cov.out | tail -n 20
           if go tool cover -func=cov.out | grep -vE '100\.0%' | grep -v '^total:'; then
             echo "coverage below 100%"; exit 1
           fi
+  # The C references behind build tags: zlibref (cgo, the system zlib) and
+  # libdeflate (built from its source tree by the test). Without this job no
+  # configuration compiles those files.
+  references:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: ebiggers/libdeflate, ref: v1.27, path: libdeflate-src }
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27.4' }
+      - run: sudo apt-get install -y zlib1g-dev
+      - run: go vet -tags zlibref,libdeflate ./...
+      - run: LIBDEFLATE_SRC=$PWD/libdeflate-src go test -tags zlibref,libdeflate ./...
   vulncheck:
     name: govulncheck
     runs-on: ubuntu-latest

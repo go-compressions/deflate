@@ -101,7 +101,12 @@ func FuzzReaderAgrees(f *testing.F) {
 		if len(got) > ceiling {
 			return
 		}
-		if err != werr || !bytes.Equal(got, want) {
+		// Past the end of a truncated stream the whole-buffer decoder may still
+		// decode symbols out of the zeros it feeds; the bit-at-a-time reader
+		// (small bufio, bare ByteReader) stops before them, so on
+		// ErrUnexpectedEOF the stream's bytes are a prefix of the whole buffer's.
+		prefixOK := werr == io.ErrUnexpectedEOF && bytes.HasPrefix(want, got)
+		if err != werr || (!bytes.Equal(got, want) && !prefixOK) {
 			t.Fatalf("stream: err=%v, %d bytes; whole buffer: err=%v, %d bytes", err, len(got), werr, len(want))
 		}
 	})
@@ -112,10 +117,9 @@ func FuzzReaderAgrees(f *testing.F) {
 // compress/flate. It must also give the same bytes whatever the destination's
 // capacity, and honour a ceiling exactly.
 //
-// Known, deliberate differences: the whole-buffer decoder follows libdeflate in
-// accepting one lone length-1 codeword (decoded from both bit values) and in
-// rejecting every other incomplete code, which the bit-at-a-time reader
-// tolerates until it reaches the hole.
+// Both decoders follow libdeflate in accepting one lone length-1 codeword
+// (decoded from both bit values) and in rejecting every other incomplete code;
+// compress/flate rejects the lone codeword too, so it may fail where we decode.
 func FuzzInflateAgrees(f *testing.F) {
 	for _, s := range fastSeeds(f) {
 		f.Add(s)

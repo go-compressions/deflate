@@ -39,7 +39,7 @@ func TestBomb_OneBlockDoesNotPileUpItsOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = 1
-		rd := r.(*streamReader)
+		rd := streamOf(r)
 		if len(rd.s.out) > streamOutSize || rd.s.op > streamOutSize {
 			t.Errorf("after one byte the decoder holds %d bytes", rd.s.op)
 		}
@@ -65,7 +65,7 @@ func TestBomb_OneBlockDoesNotPileUpItsOutput(t *testing.T) {
 				}
 			}
 			total += k
-			if rd, ok := r.(*streamReader); ok && rd.bufs != nil && rd.s.op > streamOutSize {
+			if rd := streamOf(r); rd != nil && rd.bufs != nil && rd.s.op > streamOutSize {
 				t.Fatalf("decoder holds %d bytes", rd.s.op)
 			}
 			if err == io.EOF {
@@ -106,7 +106,7 @@ func TestReader_ResumesBlocksWithHistory(t *testing.T) {
 		for {
 			k, err := rd.Read(buf)
 			out.Write(buf[:k])
-			interrupted = interrupted || rd.(*streamReader).phase == phHuffman
+			interrupted = interrupted || streamOf(rd).phase == phHuffman
 			if err == io.EOF {
 				break
 			}
