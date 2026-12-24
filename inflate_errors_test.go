@@ -127,6 +127,9 @@ func errorCases() []errorCase {
 		{"distance too far back", far.out, ErrDistance},
 		{"reserved distance symbol", dist30.out, ErrHuffman},
 		{"reserved distance symbol, dynamic", reservedDistanceDynamic(), ErrHuffman},
+		// The next two name no codeword, and nothing follows: corrupt, not cut.
+		{"reserved distance symbol, last bytes", []byte{0x42, 0x3c}, ErrHuffman},
+		{"match with an empty offset code, last bytes", noOffsetCode(), ErrHuffman},
 		{"empty input", nil, io.ErrUnexpectedEOF},
 		{"header only", []byte{0x01}, io.ErrUnexpectedEOF},
 		{"reserved block type", bitsOf([2]int{1, 1}, [2]int{3, 2}), ErrHeader},
@@ -190,4 +193,25 @@ func TestBuildTableRefusesATableTooSmallForItsSubtables(t *testing.T) {
 	if err := buildTable(make([]uint32, litEnough), lens, results, litTableBits, maxCodeLen, sorted, false); err != nil {
 		t.Errorf("table of litEnough entries: %v", err)
 	}
+}
+
+// noOffsetCode is a dynamic block with no distance code whose first symbol is
+// a length, followed by one bit and the end of the input.
+func noOffsetCode() []byte {
+	var syms []clSym
+	for i := 0; i < 258; i++ {
+		l := uint8(0)
+		switch i {
+		case 'a':
+			l = 1
+		case 256, 257:
+			l = 2
+		}
+		syms = append(syms, clSym{sym: l})
+	}
+	syms = append(syms, clSym{sym: 0})
+	return craftDynamicHeader(258, 1, syms, func(bw *bitWriter) {
+		bw.writeBits(3, 2) // length symbol 257
+		bw.writeBits(0, 1)
+	})
 }

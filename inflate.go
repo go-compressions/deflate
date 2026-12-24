@@ -33,6 +33,12 @@ type reader struct {
 	distHuff huffDecoder
 	clHuff   huffDecoder // code-length code of a dynamic header, kept for reuse
 
+	// yield is how much undelivered output may pile up before decoding stops
+	// for Read; zero stands for pendingLimit. A sized reader lowers it, so that
+	// buf never outgrows the buffer it was given.
+	yield  int
+	stored int // bytes of a stored block still to copy
+
 	final   bool  // last block already started
 	inBlock bool  // a Huffman block was interrupted to let Read drain buf
 	eof     bool  // stream fully decoded
@@ -43,8 +49,16 @@ type reader struct {
 // before it yields to Read. A block has no size limit in the format and expands
 // up to 1032:1 (a 258-byte match costs two bits), so decoding it in one go held
 // ~1 GiB of output for every MiB of input even when the caller wanted one byte.
-// A match is not split, so the buffer may pass this by at most 258 bytes.
+// A match is not split, so the buffer may pass this by at most maxMatch bytes.
 const pendingLimit = 1 << 16
+
+// yieldAt is the length of buf at which decoding stops for Read.
+func (z *reader) yieldAt() int {
+	if z.yield == 0 {
+		return z.rpos + pendingLimit
+	}
+	return z.rpos + z.yield
+}
 
 // NewReader returns an io.ReadCloser that decompresses the raw DEFLATE (RFC
 // 1951) stream read from r. It is the inverse of NewWriter and also reads
@@ -124,6 +138,11 @@ func (z *reader) decode(h *huffDecoder) (int, error) {
 			return int(h.symbol[index+code-first]), nil
 		}
 		index += count
+		if index == len(h.symbol) {
+			// No codeword is longer: the bits name nothing, and reading on
+			// would report a cut where the stream is corrupt.
+			break
+		}
 		first += count
 		first <<= 1
 		code <<= 1
@@ -203,7 +222,15 @@ func (z *reader) storedBlock() error {
 	if length^0xffff != comp {
 		return ErrStored
 	}
-	for i := 0; i < length; i++ {
+	z.stored = length
+	return z.copyStored()
+}
+
+// copyStored copies what is left of a stored block, returning early, as
+// huffmanBlock does, once yieldAt is reached.
+func (z *reader) copyStored() error {
+	n := min(z.stored, z.yieldAt()-len(z.buf))
+	for i := 0; i < n; i++ {
 		c, err := z.src.ReadByte()
 		if err != nil {
 			if err == io.EOF {
@@ -213,6 +240,7 @@ func (z *reader) storedBlock() error {
 		}
 		z.buf = append(z.buf, c)
 	}
+	z.stored -= n
 	return nil
 }
 
@@ -316,11 +344,11 @@ func (z *reader) dynamicTables() error {
 
 // huffmanBlock decodes literals and back-references until end-of-block.
 //
-// It returns early, with z.inBlock set, once pendingLimit bytes await delivery;
+// It returns early, with z.inBlock set, once yieldAt is reached;
 // fill resumes it, with the same tables, after Read has drained them.
 func (z *reader) huffmanBlock() error {
 	z.inBlock = false
-	yieldAt := z.rpos + pendingLimit
+	yieldAt := z.yieldAt()
 	for {
 		if len(z.buf) >= yieldAt {
 			z.inBlock = true
@@ -375,6 +403,8 @@ func (z *reader) fill() {
 	for z.rpos >= len(z.buf) && !z.eof && z.err == nil {
 		var err error
 		switch {
+		case z.stored > 0:
+			err = z.copyStored()
 		case z.inBlock:
 			err = z.huffmanBlock()
 		case z.final:
