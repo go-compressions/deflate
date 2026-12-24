@@ -17,6 +17,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/go-compressions/deflate"
 	"github.com/go-compressions/deflate/internal/gitcorpus"
 )
 
@@ -136,6 +137,7 @@ func TestErrors(t *testing.T) {
 		{"dictid short", withDict[:4], dict, io.ErrUnexpectedEOF},
 		{"good", good, nil, nil},
 		{"dict", withDict, dict, nil},
+		{"reserved block type", []byte{0x78, 0x9c, 0x07}, nil, deflate.ErrHeader},
 	}
 	for _, c := range cases {
 		_, want := readAllStd(c.in, c.dict)
@@ -143,12 +145,20 @@ func TestErrors(t *testing.T) {
 		if c.want == ErrHeader || c.want == ErrChecksum || c.want == ErrDictionary {
 			stdWant = stdErr(c.want)
 		}
+		var flateErr stdflate.CorruptInputError
+		if c.want == deflate.ErrHeader && errors.As(want, &flateErr) {
+			stdWant = want
+		}
 		if !errors.Is(want, stdWant) {
 			t.Fatalf("%s: compress/zlib says %v, the test %v", c.name, want, c.want)
 		}
 		_, got := readAll(c.in, c.dict)
 		if got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+		corrupt := c.want == ErrHeader || c.want == ErrChecksum || c.want == deflate.ErrHeader
+		if errors.Is(got, deflate.ErrCorrupt) != corrupt {
+			t.Errorf("%s: %v classifies as corrupt: %v, want %v", c.name, got, !corrupt, corrupt)
 		}
 		checkAfterEnd(t, c.name, c.in, c.dict)
 	}
@@ -406,10 +416,11 @@ func BenchmarkSmallStreams(b *testing.B) {
 	}
 	buf := make([]byte, 32<<10)
 	newStd := func(r io.Reader) (io.ReadCloser, error) { return stdzlib.NewReader(r) }
+	newSized := func(r io.Reader) (io.ReadCloser, error) { return NewReaderSize(r, 32<<10) }
 	for _, impl := range []struct {
 		name string
 		new  func(io.Reader) (io.ReadCloser, error)
-	}{{"ours", NewReader}, {"stdlib", newStd}} {
+	}{{"ours", NewReader}, {"ours-32K", newSized}, {"stdlib", newStd}} {
 		b.Run(impl.name, func(b *testing.B) {
 			br := bufio.NewReaderSize(nil, 16<<10)
 			pr := bytes.NewReader(pack)

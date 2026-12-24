@@ -61,6 +61,25 @@ func TestWriteFuzzSeeds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	dir = filepath.Join("testdata", "fuzz", "FuzzNewReaderSize")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The short streams, each with a size and a source; bombStream and the
+	// malformed headers give the refusals.
+	seeds := [][]byte{bombStream(300, true), {0x07}, reservedDistanceDynamic()}
+	for _, s := range fastSeeds(t) {
+		if len(s) < 1024 {
+			seeds = append(seeds, s)
+		}
+	}
+	for i := 0; i < len(seeds); i += 3 {
+		body := fmt.Sprintf("go test fuzz v1\n[]byte(%q)\nint(%d)\nbyte('%s')\n",
+			seeds[i], []int{0, 5000, 32 << 10, -1}[i%4], fmt.Sprintf(`\x%02x`, i%8))
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("seed%02d", i)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // FuzzReaderAgrees drives NewReader with read sizes and source behaviour taken

@@ -106,13 +106,13 @@ func (z *reader) reset(br io.ByteReader, dict []byte) {
 // reset makes z read a new stream from r, keeping no state from the last one;
 // dict, at most windowSize bytes, is history the stream may refer back into.
 func (z *streamReader) reset(r io.Reader, dict []byte) {
-	bufs := z.bufs
-	*z = streamReader{r: r, bufs: bufs}
+	bufs, keep := z.bufs, z.keep
+	*z = streamReader{r: r, bufs: bufs, keep: keep}
 	if z.bufs == nil {
 		z.bufs = streamPool.Get().(*streamBufs)
 	}
 	z.s.stream = true
-	z.s.out = z.bufs.out[:]
+	z.s.out = z.bufs.out
 	z.s.limit = len(z.s.out)
 	if pk, ok := r.(peeker); ok {
 		z.pk = pk
