@@ -83,6 +83,50 @@ lone symbol, as libdeflate does.
 collector held off; after a collection empties the internal `sync.Pool`, the
 next stream may allocate once to refill it.
 
+`errors.Is(err, deflate.ErrCorrupt)` is true for every error that reports a
+malformed stream, the zlib header and checksum errors included (v0.5.0). It is
+false for an error of the source, for `io.ErrUnexpectedEOF` (a truncated input,
+which good bytes cut short also produce), for `ErrTooLarge` and for
+`zlib.ErrDictionary`.
+
+### A smaller reader (v0.5.0)
+
+`NewReader` decodes through pooled buffers of about 370 KiB. A program that
+accounts for its memory can choose the output chunk instead:
+
+```go
+r := deflate.NewReaderSize(src, 32<<10)    // zlib.NewReaderSize likewise
+need := deflate.ReaderFootprint(32 << 10)  // bytes of heap the reader holds
+```
+
+The chunk is clamped to `MinOutChunk` (4 KiB) .. `DefaultOutChunk` (256 KiB).
+The buffers are the reader's own: `Reset` keeps them and allocates nothing.
+
+| outChunk | `ReaderFootprint` | `zlib.ReaderFootprint` |
+| --- | ---: | ---: |
+| 4 KiB | 57344 | 57424 |
+| 32 KiB | 98304 | 98384 |
+| 256 KiB | 327680 | 327760 |
+
+The figures are for 64-bit platforms and are checked against the measured heap
+by the tests. They exclude the source, and two cases hold more: a bare
+`io.ByteReader` (neither seekable nor lending a buffer with `Peek`) is decoded
+by the bit-serial decoder, and the zlib reader wraps a source without
+`ReadByte` in a 4 KiB `bufio.Reader`, which may read past the stream.
+
+A small chunk moves the 32 KiB window once per chunk, which costs speed on
+streams longer than the chunk. Decode time of `NewReaderSize(r, 32<<10)`
+against `NewReader`, reusing one reader (linux/amd64, Ryzen 9 7950X, one core,
+ABBA interleaved, n=12, as of 2026-12-24):
+
+| input | 256 KiB (default) | 32 KiB | difference |
+| --- | ---: | ---: | ---: |
+| 4000 git-like objects (zlib) | 15.15 ms | 15.04 ms | no significant difference |
+| 512 KiB text | 304.5 µs | 314.7 µs | +3.4 % |
+| 512 KiB json | 138.5 µs | 151.1 µs | +9.1 % |
+| 512 KiB binary | 319.9 µs | 329.0 µs | +2.8 % |
+| 512 KiB repetitive | 49.87 µs | 57.29 µs | +14.9 % |
+
 ## How it works
 
 **Whole-buffer decoder (v0.2.0).** `Inflate`, `InflateLimit` and `InflatePrefix`
