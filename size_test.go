@@ -130,6 +130,39 @@ func TestReaderFootprint(t *testing.T) {
 	}))
 }
 
+// TestReaderSizeKeepsItsBuffers: a sized reader's buffers stay with it past
+// the end of a stream, a failure and Close. Returned to the pool, they would
+// leave the reader to decode through buffers of another size, and hand
+// NewReader a chunk smaller than its own.
+func TestReaderSizeKeepsItsBuffers(t *testing.T) {
+	z := compressStd(t, bytes.Repeat([]byte("abcdefghij"), 10000), 6, 0)
+	r := NewReaderSize(bytes.NewReader(z), MinOutChunk).(*decompressor)
+	own := r.st.bufs
+	check := func(when string) {
+		t.Helper()
+		if r.st.bufs != own || len(own.out) != windowSize+MinOutChunk {
+			t.Fatalf("after %s the reader no longer holds its own buffers", when)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		z    []byte
+		err  error
+	}{{"the end of a stream", z, nil}, {"a failure", []byte{0x07}, ErrHeader}, {"a second stream", z, nil}} {
+		if err := r.Reset(bytes.NewReader(c.z), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadAll(r); err != c.err {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		check(c.name)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check("Close")
+}
+
 // TestReaderSizeEqualsReader: a sized reader gives the bytes and the error
 // NewReader gives, over every kind of source, reused through Reset.
 func TestReaderSizeEqualsReader(t *testing.T) {
