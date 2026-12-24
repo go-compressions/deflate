@@ -146,6 +146,9 @@ func errorCases() []errorCase {
 		{"lengths run into the implicit zeros", precode(0, 0, 0, 1), io.ErrUnexpectedEOF},
 		{"offset code over-subscribed", offsetCode(1, 1, 1), errOversubscribed},
 		{"offset code incomplete", offsetCode(2), ErrHuffman},
+		// An incomplete literal/length code (end-of-block alone, two bits) and an
+		// over-subscribed offset code: every decoder names the offset code.
+		{"both codes bad", bothCodesBad(), errOversubscribed},
 	}
 }
 
@@ -193,6 +196,14 @@ func TestBuildTableRefusesATableTooSmallForItsSubtables(t *testing.T) {
 	if err := buildTable(make([]uint32, litEnough), lens, results, litTableBits, maxCodeLen, sorted, false); err != nil {
 		t.Errorf("table of litEnough entries: %v", err)
 	}
+}
+
+// bothCodesBad is a dynamic header whose two codes are both refused, for
+// different reasons.
+func bothCodesBad() []byte {
+	syms := make([]clSym, 256)
+	syms = append(syms, clSym{sym: 2}, clSym{sym: 1}, clSym{sym: 1}, clSym{sym: 1})
+	return craftDynamicHeader(257, 3, syms, func(*bitWriter) {})
 }
 
 // noOffsetCode is a dynamic block with no distance code whose first symbol is

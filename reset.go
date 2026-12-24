@@ -101,7 +101,7 @@ func (z *decompressor) Close() error {
 // is history the stream may refer back into.
 func (z *reader) reset(br io.ByteReader, dict []byte) {
 	buf := z.buf[:0]
-	*z = reader{src: br}
+	*z = reader{src: br, yield: pendingLimit}
 	if br == nil {
 		z.err = errClosed
 		return // parked: the decompressor reads through the table decoder

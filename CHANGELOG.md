@@ -13,6 +13,8 @@ minor version. Releases before v0.5.0 are described by their git history.
 - The bit-serial decoder reported bits that name no codeword (the two unused
   codes of the fixed distance code, for one) as `io.ErrUnexpectedEOF` when the
   input ended there. It is now `ErrHuffman`, as with the table decoder.
+- A dynamic block whose two codes are both invalid could be reported with a
+  different sentinel by the two decoders; both now name the distance code.
 
 ## v0.5.0
 

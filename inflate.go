@@ -34,8 +34,8 @@ type reader struct {
 	clHuff   huffDecoder // code-length code of a dynamic header, kept for reuse
 
 	// yield is how much undelivered output may pile up before decoding stops
-	// for Read; zero stands for pendingLimit. A sized reader lowers it, so that
-	// buf never outgrows the buffer it was given.
+	// for Read: pendingLimit, which a sized reader lowers so that buf never
+	// outgrows the buffer it was given.
 	yield  int
 	stored int // bytes of a stored block still to copy
 
@@ -54,9 +54,6 @@ const pendingLimit = 1 << 16
 
 // yieldAt is the length of buf at which decoding stops for Read.
 func (z *reader) yieldAt() int {
-	if z.yield == 0 {
-		return z.rpos + pendingLimit
-	}
 	return z.rpos + z.yield
 }
 
@@ -81,7 +78,7 @@ func NewReader(r io.Reader) io.ReadCloser {
 // newByteReader is the bit-at-a-time decoder, the only one that reads a bare
 // io.ByteReader byte by byte and so never past the end of the stream.
 func newByteReader(br io.ByteReader) *reader {
-	return &reader{src: br, buf: make([]byte, 0, windowSize)}
+	return &reader{src: br, buf: make([]byte, 0, windowSize), yield: pendingLimit}
 }
 
 // Close drops undelivered output; later reads fail with errClosed, as the
@@ -330,16 +327,18 @@ func (z *reader) dynamicTables() error {
 			n += cnt
 		}
 	}
-	if err := z.litHuff.build(lengths[:nlit]); err != nil {
-		return err
-	}
-	if err := z.litHuff.complete(false); err != nil {
-		return err
-	}
+	// Distances first, the order of the table decoder: when both codes are bad,
+	// the two report the same error.
 	if err := z.distHuff.build(lengths[nlit:]); err != nil {
 		return err
 	}
-	return z.distHuff.complete(true)
+	if err := z.distHuff.complete(true); err != nil {
+		return err
+	}
+	if err := z.litHuff.build(lengths[:nlit]); err != nil {
+		return err
+	}
+	return z.litHuff.complete(false)
 }
 
 // huffmanBlock decodes literals and back-references until end-of-block.
