@@ -576,6 +576,9 @@ loop:
 		oe := off[bitbuf&(1<<offTableBits-1)]
 		if oe&fExceptional != 0 {
 			if oe&fSubtable == 0 {
+				// An invalid entry says how many bits name it: consume them,
+				// for the check below that they were not all past the end.
+				bitsleft -= oe
 				err = ErrHuffman
 				break loop
 			}
@@ -583,6 +586,7 @@ loop:
 			bitsleft -= offTableBits
 			oe = off[(oe>>16)+uint32(bitbuf&(1<<((oe>>8)&63)-1))]
 			if oe&fExceptional != 0 {
+				bitsleft -= oe
 				err = ErrHuffman
 				break loop
 			}
@@ -612,11 +616,16 @@ loop:
 		}
 	}
 
-	if snap && overread > int(uint8(bitsleft))>>3 {
+	switch {
+	case overread <= int(uint8(bitsleft))>>3:
+	case snap:
 		// The last symbol ran into the zeros fed past the end of the input
 		// window: undo it, so it is decoded again once more input is there.
 		bitbuf, bitsleft, in, overread = sbit, sleft, sin, sover
 		err = errNeedInput
+	case err == ErrHuffman || err == ErrDistance:
+		// There is no more input: it is cut short, not corrupt.
+		err = io.ErrUnexpectedEOF
 	}
 	s.out, s.op, s.in = out, op, in
 	s.bitbuf, s.bitsleft, s.overread = bitbuf, uint32(uint8(bitsleft)), overread

@@ -9,7 +9,8 @@ import "errors"
 // of the zlib package.
 //
 // It does not match what is not evidence of malformed bytes: an error of the
-// underlying source, which is passed through unchanged; io.ErrUnexpectedEOF,
+// underlying source, which is passed through unchanged (a source that is itself
+// a decompressor keeps its own classification); io.ErrUnexpectedEOF,
 // the end of the input inside a stream, which a source cut short (a partial
 // download, a file still being written) produces from good bytes and which a
 // source may also return itself; [ErrTooLarge], a limit of the caller; and

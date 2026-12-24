@@ -15,4 +15,11 @@ minor version. Releases before v0.5.0 are described by their git history.
 - `ErrCorrupt`: every error reporting a malformed stream matches it with
   `errors.Is`, the zlib header and checksum errors included.
 
-The sentinel errors keep their names and messages; `NewReader` is unchanged.
+The sentinel errors keep their names and messages.
+
+### Fixed
+
+- A stream cut short could be reported as `ErrDistance` or `ErrHuffman`: the
+  error was decided from the zeros the decoder reads past the end of its input.
+  It is now `io.ErrUnexpectedEOF`, and the same block decodes the same way
+  however the source cuts it into pieces.

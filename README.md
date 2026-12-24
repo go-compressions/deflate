@@ -85,9 +85,10 @@ next stream may allocate once to refill it.
 
 `errors.Is(err, deflate.ErrCorrupt)` is true for every error that reports a
 malformed stream, the zlib header and checksum errors included (v0.5.0). It is
-false for an error of the source, for `io.ErrUnexpectedEOF` (a truncated input,
-which good bytes cut short also produce), for `ErrTooLarge` and for
-`zlib.ErrDictionary`.
+false for an error of the source (passed through as it is, so a source that is
+itself a decompressor keeps its own classification), for `io.ErrUnexpectedEOF`
+(a truncated input, which good bytes cut short also produce), for `ErrTooLarge`
+and for `zlib.ErrDictionary`.
 
 ### A smaller reader (v0.5.0)
 
