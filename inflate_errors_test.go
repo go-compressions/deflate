@@ -149,6 +149,7 @@ func errorCases() []errorCase {
 		// An incomplete literal/length code (end-of-block alone, two bits) and an
 		// over-subscribed offset code: every decoder names the offset code.
 		{"both codes bad", bothCodesBad(), errOversubscribed},
+		{"literal/length code over-subscribed", litOversubscribed(), errOversubscribed},
 	}
 }
 
@@ -204,6 +205,14 @@ func bothCodesBad() []byte {
 	syms := make([]clSym, 256)
 	syms = append(syms, clSym{sym: 2}, clSym{sym: 1}, clSym{sym: 1}, clSym{sym: 1})
 	return craftDynamicHeader(257, 3, syms, func(*bitWriter) {})
+}
+
+// litOversubscribed is a dynamic header with three one-bit literal codes and a
+// good offset code.
+func litOversubscribed() []byte {
+	syms := make([]clSym, 258)
+	syms[0], syms[1], syms[256], syms[257] = clSym{sym: 1}, clSym{sym: 1}, clSym{sym: 1}, clSym{sym: 1}
+	return craftDynamicHeader(257, 1, syms, func(*bitWriter) {})
 }
 
 // noOffsetCode is a dynamic block with no distance code whose first symbol is
