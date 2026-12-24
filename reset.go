@@ -24,7 +24,9 @@ func NewReaderDict(r io.Reader, dict []byte) io.ReadCloser {
 
 // decompressor is the io.ReadCloser and Resetter that NewReader returns. It
 // picks, per stream, the decoder that reads its source exactly: the table
-// decoder for most sources, the bit-at-a-time one for a bare io.ByteReader.
+// decoder for most sources, the bit-at-a-time one for a bare io.ByteReader. A
+// sized reader lends the latter its output buffer, so that it holds no memory
+// beyond what it was made with.
 type decompressor struct {
 	slow bool
 	st   streamReader
@@ -59,13 +61,21 @@ func (z *decompressor) Reset(r io.Reader, dict []byte) error {
 	if len(dict) > windowSize {
 		dict = dict[len(dict)-windowSize:]
 	}
-	z.slow = exactByteSource(r)
+	exact := exactByteSource(r)
+	z.slow = exact
 	if z.slow {
-		z.st.Close() // parked: its buffers go back to the pool, its reads fail
+		z.st.Close() // parked: a pooled reader's buffers go back, its reads fail
+		z.st.r, z.st.pk, z.st.sk = nil, nil, nil
+		if z.st.keep { // a sized reader
+			z.by.buf = z.st.bufs.out[:0]
+		}
 		// exactByteSource said io.ByteReader; were it wrong, br is nil and
 		// the reader answers errClosed rather than crashing.
 		br, _ := r.(io.ByteReader)
 		z.by.reset(br, dict)
+		if z.st.keep {
+			z.by.yield = cap(z.by.buf) - windowSize - maxMatch
+		}
 	} else {
 		z.by.reset(nil, nil)
 		z.st.reset(r, dict)
@@ -91,7 +101,7 @@ func (z *decompressor) Close() error {
 // is history the stream may refer back into.
 func (z *reader) reset(br io.ByteReader, dict []byte) {
 	buf := z.buf[:0]
-	*z = reader{src: br}
+	*z = reader{src: br, yield: pendingLimit}
 	if br == nil {
 		z.err = errClosed
 		return // parked: the decompressor reads through the table decoder

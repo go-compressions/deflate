@@ -48,9 +48,10 @@ func sizedShape(outChunk int) (chunk, in, total int) {
 // A smaller chunk costs speed on streams whose output exceeds it, since the
 // window is moved once per chunk; see the README for figures.
 //
-// The footprint does not cover a bare io.ByteReader (one that can neither seek
-// nor lend a buffer with Peek), which is decoded a byte at a time by a decoder
-// whose memory outChunk does not affect, so as to never read past the stream.
+// A bare io.ByteReader (one that can neither seek nor lend a buffer with Peek)
+// is read with ReadByte, a byte at a time, so as to never read past the stream,
+// by a slower decoder, which works in the same output buffer and so within the
+// same footprint.
 func NewReaderSize(r io.Reader, outChunk int) io.ReadCloser {
 	chunk, in, total := sizedShape(outChunk)
 	s := new(sizedState)
@@ -67,8 +68,7 @@ func NewReaderSize(r io.Reader, outChunk int) io.ReadCloser {
 // ReaderFootprint is the number of bytes of heap a reader made by
 // NewReaderSize(r, outChunk) holds, from its creation until it is dropped,
 // whatever it decodes: its buffers, decode tables and state. It does not count
-// the source, a preset dictionary (copied into the window) or the decoder of a
-// bare io.ByteReader (see [NewReaderSize]).
+// the source or a preset dictionary (copied into the window).
 func ReaderFootprint(outChunk int) int {
 	_, _, total := sizedShape(outChunk)
 	return total + allocSize(int(unsafe.Sizeof(sizedState{})))

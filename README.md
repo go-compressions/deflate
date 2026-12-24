@@ -96,8 +96,11 @@ and for `zlib.ErrDictionary`.
 accounts for its memory can choose the output chunk instead:
 
 ```go
-r := deflate.NewReaderSize(src, 32<<10)    // zlib.NewReaderSize likewise
+r := deflate.NewReaderSize(src, 32<<10)    // raw DEFLATE
 need := deflate.ReaderFootprint(32 << 10)  // bytes of heap the reader holds
+
+// The zlib reader reads the stream header at once, so it can fail.
+zr, err := zlib.NewReaderSize(src, 32<<10)
 ```
 
 The chunk is clamped to `MinOutChunk` (4 KiB) .. `DefaultOutChunk` (256 KiB).
@@ -110,10 +113,11 @@ The buffers are the reader's own: `Reset` keeps them and allocates nothing.
 | 256 KiB | 327680 | 327760 |
 
 The figures are for 64-bit platforms and are checked against the measured heap
-by the tests. They exclude the source, and two cases hold more: a bare
-`io.ByteReader` (neither seekable nor lending a buffer with `Peek`) is decoded
-by the bit-serial decoder, and the zlib reader wraps a source without
-`ReadByte` in a 4 KiB `bufio.Reader`, which may read past the stream.
+by the tests. They exclude the source, and one case holds more: the zlib
+reader wraps a source without `ReadByte` in a 4 KiB `bufio.Reader`, which may
+read past the stream. A bare `io.ByteReader` (neither seekable nor lending a
+buffer with `Peek`) holds no more: since v0.5.1 the bit-serial decoder, which
+reads it, works in the reader's own output buffer.
 
 A small chunk moves the 32 KiB window once per chunk, which costs speed on
 streams longer than the chunk. Decode time of `NewReaderSize(r, 32<<10)`

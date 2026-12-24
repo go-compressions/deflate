@@ -37,8 +37,8 @@ func TestErrCorruptEveryPath(t *testing.T) {
 			if err == nil || errors.Is(err, ErrCorrupt) != corrupt {
 				t.Errorf("%s, %s: err = %v, corrupt should be %v", c.name, path, err, corrupt)
 			}
-			if !corrupt && err != io.ErrUnexpectedEOF {
-				t.Errorf("%s, %s: err = %v, want io.ErrUnexpectedEOF", c.name, path, err)
+			if !errors.Is(err, c.want) {
+				t.Errorf("%s, %s: err = %v, want %v", c.name, path, err, c.want)
 			}
 		}
 	}

@@ -3,6 +3,19 @@
 Semantic versioning; below v1.0.0 a new API or a breaking change raises the
 minor version. Releases before v0.5.0 are described by their git history.
 
+## v0.5.1
+
+### Fixed
+
+- A sized reader over a bare `io.ByteReader` held up to some hundreds of KiB
+  more than `ReaderFootprint` said: its bit-serial decoder had buffers of its
+  own. It now works in the reader's output buffer.
+- The bit-serial decoder reported bits that name no codeword (the two unused
+  codes of the fixed distance code, for one) as `io.ErrUnexpectedEOF` when the
+  input ended there. It is now `ErrHuffman`, as with the table decoder.
+- A dynamic block whose two codes are both invalid could be reported with a
+  different sentinel by the two decoders; both now name the distance code.
+
 ## v0.5.0
 
 ### Added
