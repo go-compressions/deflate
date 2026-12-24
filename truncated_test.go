@@ -56,9 +56,12 @@ func TestEveryPrefixIsTruncatedNotCorrupt(t *testing.T) {
 			z := buf.Bytes()
 			for name, decode := range decoders(t) {
 				for k := range len(z) {
-					_, err := decode(z[:k])
+					got, err := decode(z[:k])
 					if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrCorrupt) {
 						t.Fatalf("level %d, %s, %d of %d bytes: %v", level, name, k, len(z), err)
+					}
+					if !bytes.HasPrefix(data, got) {
+						t.Fatalf("level %d, %s, %d of %d bytes: %d bytes out, not all of them the data's", level, name, k, len(z), len(got))
 					}
 				}
 			}
@@ -124,6 +127,34 @@ func reservedDistanceFirst(n int) []byte {
 	w.code(2, 2) // distance 1
 	w.code(2, 2) // end of block
 	return w.b
+}
+
+// A header cut where the zeros past the end read as "repeat the previous code
+// length", with no previous one.
+func TestCutBeforeTheFirstCodeLengthIsTruncated(t *testing.T) {
+	w := &handWriter{}
+	for range 3 { // empty fixed blocks
+		w.bits(0, 1)
+		w.bits(1, 2)
+		w.code(0, 7)
+	}
+	w.bits(1, 1) // final
+	w.bits(2, 2) // dynamic
+	w.bits(0, 5)
+	w.bits(0, 5)
+	w.bits(7, 4) // 11 code length code lengths, ending on a byte
+	for _, s := range []int{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11} {
+		w.bits(map[int]uint32{16: 1, 17: 1}[s], 3)
+	}
+	if w.n%8 != 0 {
+		t.Fatalf("the header ends %d bits into a byte", w.n%8)
+	}
+	for name, decode := range decoders(t) {
+		_, err := decode(w.b)
+		if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // What the decoder makes of a block must not depend on where the input was cut

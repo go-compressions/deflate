@@ -23,3 +23,5 @@ The sentinel errors keep their names and messages.
   error was decided from the zeros the decoder reads past the end of its input.
   It is now `io.ErrUnexpectedEOF`, and the same block decodes the same way
   however the source cuts it into pieces.
+- A stream cut short could deliver up to a few dozen bytes made of those zeros
+  before the error. Everything delivered now comes from the input.

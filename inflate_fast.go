@@ -274,6 +274,9 @@ func (d *decoder) dynamic(s *state) error {
 		var val uint8
 		switch sym {
 		case 16:
+			if i == 0 && s.truncated() {
+				return io.ErrUnexpectedEOF // the 16 is made of zeros past the end
+			}
 			if i == 0 {
 				return ErrCodeLength
 			}
@@ -548,8 +551,11 @@ loop:
 			bitbuf >>= entry & 63
 			bitsleft -= entry
 		}
-		if snap && overread > int(uint8(bitsleft))>>3 {
-			break loop // undone after the loop
+		if overread > int(uint8(bitsleft))>>3 {
+			// Nothing made of the zeros is written. With more input to come
+			// the step is undone after the loop.
+			err = io.ErrUnexpectedEOF
+			break loop
 		}
 		if entry&fLiteral != 0 {
 			if op >= len(out) {
@@ -595,8 +601,9 @@ loop:
 		bitbuf >>= oe & 63
 		bitsleft -= oe
 		offset := int(oe>>16) + int((saved&(1<<(oe&63)-1))>>((oe>>8)&63))
-		if snap && overread > int(uint8(bitsleft))>>3 {
-			break loop // undone after the loop
+		if overread > int(uint8(bitsleft))>>3 {
+			err = io.ErrUnexpectedEOF
+			break loop
 		}
 		if offset > op-base {
 			err = ErrDistance
