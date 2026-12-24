@@ -164,6 +164,19 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// TestSentinelMessages: the sentinels that became comparable to
+// deflate.ErrCorrupt read as they did.
+func TestSentinelMessages(t *testing.T) {
+	for err, want := range map[error]string{
+		ErrChecksum: "zlib: invalid checksum",
+		ErrHeader:   "zlib: invalid header",
+	} {
+		if got := err.Error(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
 // checkAfterEnd holds what compress/zlib does around a stream's end: a header
 // error comes from NewReaderDict itself, with no reader; once a stream has
 // ended, every Read repeats its last error; Close returns that error unless it
