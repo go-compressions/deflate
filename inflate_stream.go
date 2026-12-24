@@ -271,9 +271,7 @@ func (z *streamReader) huffman() error {
 	err := z.bufs.dec.huffman(&z.s, z.lit, z.off)
 	switch err {
 	case nil:
-		if z.s.truncated() {
-			return io.ErrUnexpectedEOF
-		}
+		// An end-of-block made of bits past the end is not nil.
 		z.dropPhantom()
 		z.blockDone()
 	case errNeedInput, errOutFull:

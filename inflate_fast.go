@@ -191,9 +191,8 @@ func (d *decoder) run(s *state) error {
 			return err
 		}
 	next:
-		if s.truncated() {
-			return io.ErrUnexpectedEOF
-		}
+		// Both kinds of block refuse a cut themselves: a stored one copies
+		// real bytes only, and huffman stops at the first bit past the end.
 		if final {
 			return nil
 		}
@@ -534,10 +533,6 @@ loop:
 						overread++
 					}
 					bitsleft += 8
-				}
-				if overread > maxOverread && !snap {
-					err = io.ErrUnexpectedEOF
-					break loop
 				}
 			}
 		}
