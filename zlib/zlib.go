@@ -23,14 +23,23 @@ import (
 var (
 	// ErrChecksum is returned when the Adler-32 of the decoded data does not
 	// match the stream's trailer.
-	ErrChecksum = errors.New("zlib: invalid checksum")
+	// It matches [deflate.ErrCorrupt].
+	ErrChecksum error = corruptError("zlib: invalid checksum")
 	// ErrDictionary is returned when the stream names a preset dictionary
 	// other than the one given.
 	ErrDictionary = errors.New("zlib: invalid dictionary")
 	// ErrHeader is returned when the stream does not start with a valid zlib
-	// header.
-	ErrHeader = errors.New("zlib: invalid header")
+	// header. It matches [deflate.ErrCorrupt].
+	ErrHeader error = corruptError("zlib: invalid header")
 )
+
+// corruptError is a sentinel that matches deflate.ErrCorrupt.
+type corruptError string
+
+func (e corruptError) Error() string { return string(e) }
+
+// Is reports whether e is a kind of target.
+func (e corruptError) Is(target error) bool { return target == deflate.ErrCorrupt }
 
 // Resetter resets a ReadCloser returned by [NewReader] or [NewReaderDict] to
 // read a new stream from r, keeping its buffers.
@@ -65,6 +74,7 @@ func NewReaderDict(r io.Reader, dict []byte) (io.ReadCloser, error) {
 type reader struct {
 	r       io.Reader     // the source, or own wrapping it
 	own     *bufio.Reader // kept across resets for a source that is no io.ByteReader
+	chunk   int           // NewReaderSize's output chunk; 0 for NewReader
 	inflate io.ReadCloser
 	adler   uint32
 	err     error
@@ -105,10 +115,13 @@ func (z *reader) Reset(r io.Reader, dict []byte) error {
 		dict = nil
 	}
 	if z.inflate == nil {
-		z.inflate = deflate.NewReaderDict(z.r, dict)
-	} else {
-		z.inflate.(deflate.Resetter).Reset(z.r, dict)
+		if z.chunk != 0 {
+			z.inflate = deflate.NewReaderSize(z.r, z.chunk)
+		} else {
+			z.inflate = deflate.NewReader(z.r)
+		}
 	}
+	z.inflate.(deflate.Resetter).Reset(z.r, dict)
 	return nil
 }
 

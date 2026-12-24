@@ -6,12 +6,13 @@ import (
 )
 
 // Errors returned by the decoder for malformed input.
+// Each matches [ErrCorrupt].
 var (
-	ErrHeader     = errors.New("deflate: invalid block header (reserved BTYPE)")
-	ErrStored     = errors.New("deflate: corrupt stored block length")
-	ErrHuffman    = errors.New("deflate: invalid Huffman code")
-	ErrCodeLength = errors.New("deflate: invalid code-length sequence")
-	ErrDistance   = errors.New("deflate: distance too far back")
+	ErrHeader     error = &corruptError{msg: "deflate: invalid block header (reserved BTYPE)"}
+	ErrStored     error = &corruptError{msg: "deflate: corrupt stored block length"}
+	ErrHuffman    error = &corruptError{msg: "deflate: invalid Huffman code"}
+	ErrCodeLength error = &corruptError{msg: "deflate: invalid code-length sequence"}
+	ErrDistance   error = &corruptError{msg: "deflate: distance too far back"}
 )
 
 // reader is the streaming DEFLATE decoder returned by NewReader.

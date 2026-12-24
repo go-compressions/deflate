@@ -31,57 +31,7 @@ func bitsOf(pairs ...[2]int) []byte {
 // TestInflateFastErrors pins which error each malformed stream gets, so that
 // every refusal in the block parsers is exercised.
 func TestInflateFastErrors(t *testing.T) {
-	stored := func(final int, n, nn int, payload string) []byte {
-		b := bitsOf([2]int{final, 1}, [2]int{0, 2})
-		b = append(b, byte(n), byte(n>>8), byte(nn), byte(nn>>8))
-		return append(b, payload...)
-	}
-	precode := func(lens ...int) []byte {
-		p := [][2]int{{1, 1}, {2, 2}, {0, 5}, {0, 5}, {len(lens) - 4, 4}}
-		for _, l := range lens {
-			p = append(p, [2]int{l, 3})
-		}
-		return bitsOf(p...)
-	}
-	// A header whose literal/length code is valid ('a' and end-of-block, one
-	// bit each) and whose offset code has the given lengths.
-	offsetCode := func(dist ...uint8) []byte {
-		var syms []clSym
-		for i := 0; i < 257; i++ {
-			l := uint8(0)
-			if i == 'a' || i == 256 {
-				l = 1
-			}
-			syms = append(syms, clSym{sym: l})
-		}
-		for _, l := range dist {
-			syms = append(syms, clSym{sym: l})
-		}
-		return craftDynamicHeader(257, len(dist), syms, func(*bitWriter) {})
-	}
-	cases := []struct {
-		name string
-		src  []byte
-		want error
-	}{
-		{"empty input", nil, io.ErrUnexpectedEOF},
-		{"header only", []byte{0x01}, io.ErrUnexpectedEOF},
-		{"reserved block type", bitsOf([2]int{1, 1}, [2]int{3, 2}), ErrHeader},
-		{"stored, LEN/NLEN mismatch", stored(1, 5, 5, "hello"), ErrStored},
-		{"stored, LEN and NLEN cut", append(bitsOf([2]int{1, 1}, [2]int{0, 2}), 5, 0), io.ErrUnexpectedEOF},
-		{"stored, payload cut", stored(1, 5, 5^0xffff, "he"), io.ErrUnexpectedEOF},
-		{"stored, not final, then nothing", stored(0, 2, 2^0xffff, "hi"), io.ErrUnexpectedEOF},
-		{"precode over-subscribed", precode(1, 1, 1, 1), errOversubscribed},
-		{"precode incomplete", precode(2, 0, 0, 0), ErrHuffman},
-		{"precode cut", precode(3, 3, 3, 3)[:3], io.ErrUnexpectedEOF},
-		{"precode empty", precode(0, 0, 0, 0), ErrHuffman},
-		{"repeat previous with no previous", precode(1, 0, 0, 0), ErrCodeLength},
-		{"repeat overruns, input cut", precode(0, 0, 1, 0), io.ErrUnexpectedEOF},
-		{"lengths run into the implicit zeros", precode(0, 0, 0, 1), io.ErrUnexpectedEOF},
-		{"offset code over-subscribed", offsetCode(1, 1, 1), errOversubscribed},
-		{"offset code incomplete", offsetCode(2), ErrHuffman},
-	}
-	for _, c := range cases {
+	for _, c := range errorCases() {
 		// A decoder that ignored one of these errors would loop on the
 		// implicit zero bytes forever; make that a failure, not a hang.
 		type result struct {
@@ -106,8 +56,93 @@ func TestInflateFastErrors(t *testing.T) {
 		}
 	}
 	// A stored block whose payload is complete decodes.
-	if out, err := InflateLimit(nil, stored(1, 5, 5^0xffff, "hello"), 100); err != nil || string(out) != "hello" {
+	if out, err := InflateLimit(nil, storedBlock(1, 5, 5^0xffff, "hello"), 100); err != nil || string(out) != "hello" {
 		t.Errorf("good stored block: %q, %v", out, err)
+	}
+}
+
+// storedBlock is a stored block with the given LEN, NLEN and payload.
+func storedBlock(final int, n, nn int, payload string) []byte {
+	b := bitsOf([2]int{final, 1}, [2]int{0, 2})
+	b = append(b, byte(n), byte(n>>8), byte(nn), byte(nn>>8))
+	return append(b, payload...)
+}
+
+type errorCase struct {
+	name string
+	src  []byte
+	want error
+}
+
+// errorCases is every refusal of the block parsers: the corrupt streams and
+// the truncated ones (want io.ErrUnexpectedEOF).
+func errorCases() []errorCase {
+	stored := storedBlock
+	// A fixed block whose first symbol is literal/length 286, which no length uses.
+	var lit286 bitStream
+	lit286.put(1, 1)
+	lit286.put(1, 2)
+	lit286.code(0xc6, 8)
+	lit286.put(0, 24)
+	// A fixed block matching before the start of the output.
+	var far bitStream
+	far.put(1, 1)
+	far.put(1, 2)
+	far.code(1, 7) // length symbol 257
+	far.code(0, 5) // distance 1, with nothing decoded yet
+	far.put(0, 24)
+	// A fixed block naming distance symbol 30.
+	var dist30 bitStream
+	dist30.put(1, 1)
+	dist30.put(1, 2)
+	dist30.code(0x30+'a', 8)
+	dist30.code(1, 7)
+	dist30.code(30, 5)
+	dist30.put(0, 24)
+	precode := func(lens ...int) []byte {
+		p := [][2]int{{1, 1}, {2, 2}, {0, 5}, {0, 5}, {len(lens) - 4, 4}}
+		for _, l := range lens {
+			p = append(p, [2]int{l, 3})
+		}
+		return bitsOf(p...)
+	}
+	// A header whose literal/length code is valid ('a' and end-of-block, one
+	// bit each) and whose offset code has the given lengths.
+	offsetCode := func(dist ...uint8) []byte {
+		var syms []clSym
+		for i := 0; i < 257; i++ {
+			l := uint8(0)
+			if i == 'a' || i == 256 {
+				l = 1
+			}
+			syms = append(syms, clSym{sym: l})
+		}
+		for _, l := range dist {
+			syms = append(syms, clSym{sym: l})
+		}
+		return craftDynamicHeader(257, len(dist), syms, func(*bitWriter) {})
+	}
+	return []errorCase{
+		{"reserved literal/length symbol", lit286.out, ErrHuffman},
+		{"distance too far back", far.out, ErrDistance},
+		{"reserved distance symbol", dist30.out, ErrHuffman},
+		{"reserved distance symbol, dynamic", reservedDistanceDynamic(), ErrHuffman},
+		{"empty input", nil, io.ErrUnexpectedEOF},
+		{"header only", []byte{0x01}, io.ErrUnexpectedEOF},
+		{"reserved block type", bitsOf([2]int{1, 1}, [2]int{3, 2}), ErrHeader},
+		{"stored, LEN/NLEN mismatch", stored(1, 5, 5, "hello"), ErrStored},
+		{"stored, LEN and NLEN cut", append(bitsOf([2]int{1, 1}, [2]int{0, 2}), 5, 0), io.ErrUnexpectedEOF},
+		{"stored, payload cut", stored(1, 5, 5^0xffff, "he"), io.ErrUnexpectedEOF},
+		{"stored, not final, then nothing", stored(0, 2, 2^0xffff, "hi"), io.ErrUnexpectedEOF},
+		{"precode over-subscribed", precode(1, 1, 1, 1), errOversubscribed},
+		{"precode incomplete", precode(2, 0, 0, 0), ErrHuffman},
+		{"precode cut", precode(3, 3, 3, 3)[:3], io.ErrUnexpectedEOF},
+		{"precode empty", precode(0, 0, 0, 0), ErrHuffman},
+		{"repeat previous with no previous", precode(1, 0, 0, 0), ErrCodeLength},
+		{"repeat overruns, input cut", precode(0, 0, 1, 0), io.ErrUnexpectedEOF},
+		{"lengths run into the implicit zeros", precode(0, 0, 0, 1), io.ErrUnexpectedEOF},
+		{"offset code over-subscribed", offsetCode(1, 1, 1), errOversubscribed},
+		{"offset code incomplete", offsetCode(2), ErrHuffman},
 	}
 }
 

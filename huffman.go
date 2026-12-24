@@ -1,10 +1,8 @@
 package deflate
 
-import "errors"
-
 // errOversubscribed reports a set of Huffman code lengths that assigns more
 // codes than a prefix code of that depth can hold.
-var errOversubscribed = errors.New("deflate: oversubscribed Huffman code")
+var errOversubscribed error = &corruptError{msg: "deflate: oversubscribed Huffman code", also: ErrHuffman}
 
 // huffDecoder decodes canonical Huffman codes using the count/symbol method
 // (as in zlib's puff.c): it is small, allocation-light and easy to reason

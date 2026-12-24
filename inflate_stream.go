@@ -29,14 +29,27 @@ const (
 	streamOutSize = windowSize + 1<<18
 )
 
-// streamBufs is what a reader holds while it decodes; pooled across readers.
+// streamBufs is what a reader holds while it decodes: pooled across the
+// readers of NewReader, owned by each one of NewReaderSize.
 type streamBufs struct {
-	in  [streamInSize]byte
-	out [streamOutSize]byte
+	in  []byte // the input window of a source that does not lend its buffer
+	out []byte // the window and a chunk of output
 	dec decoder
 }
 
-var streamPool = sync.Pool{New: func() any { return new(streamBufs) }}
+// pooledBufs is a streamBufs and the memory it slices, in one allocation: a
+// miss of the pool (the first reader, or after a collection) costs no more.
+type pooledBufs struct {
+	streamBufs
+	mem [streamInSize + streamOutSize]byte
+}
+
+var streamPool = sync.Pool{New: func() any {
+	p := new(pooledBufs)
+	p.in = p.mem[:streamInSize:streamInSize]
+	p.out = p.mem[streamInSize:]
+	return &p.streamBufs
+}}
 
 // peeker is the part of *bufio.Reader that lends its buffer.
 type peeker interface {
@@ -66,8 +79,9 @@ type streamReader struct {
 
 	s    state
 	bufs *streamBufs
-	end  int // bytes of bufs.in in use (copy mode)
-	rpos int // out[rpos:s.op] awaits delivery
+	keep bool // bufs is the reader's own, never pooled
+	end  int  // bytes of bufs.in in use (copy mode)
+	rpos int  // out[rpos:s.op] awaits delivery
 
 	phase      phase
 	final      bool
@@ -78,8 +92,13 @@ type streamReader struct {
 	err error // sticky; io.EOF at the end of the stream
 }
 
-// release returns the buffers once nothing in them is wanted any more.
+// release returns the buffers once nothing in them is wanted any more. Buffers
+// the reader owns stay; only the view of the source's buffer is dropped.
 func (z *streamReader) release() {
+	if z.keep {
+		z.s.src = nil
+		return
+	}
 	if z.bufs != nil {
 		streamPool.Put(z.bufs)
 		z.bufs, z.lit, z.off = nil, nil, nil
@@ -252,9 +271,7 @@ func (z *streamReader) huffman() error {
 	err := z.bufs.dec.huffman(&z.s, z.lit, z.off)
 	switch err {
 	case nil:
-		if z.s.truncated() {
-			return io.ErrUnexpectedEOF
-		}
+		// An end-of-block made of bits past the end is not nil.
 		z.dropPhantom()
 		z.blockDone()
 	case errNeedInput, errOutFull:
@@ -298,7 +315,7 @@ func (z *streamReader) refill() {
 	}
 	// The window keeps the whole bytes the bit buffer holds (stored blocks give
 	// them back) and what is not consumed yet.
-	in := z.bufs.in[:]
+	in := z.bufs.in
 	back := z.back()
 	z.end = copy(in, in[s.in-back:z.end])
 	s.in = back
@@ -332,7 +349,7 @@ func (z *streamReader) refillPeek() {
 	if err == bufio.ErrBufferFull {
 		// A buffer too small to hold the bytes kept: take them and carry on,
 		// reading the source normally (it may then be read past the stream).
-		in := z.bufs.in[:]
+		in := z.bufs.in
 		z.end = copy(in, b)
 		z.pk.Discard(len(b))
 		z.pk, s.src = nil, in[:z.end]

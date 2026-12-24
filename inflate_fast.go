@@ -191,9 +191,8 @@ func (d *decoder) run(s *state) error {
 			return err
 		}
 	next:
-		if s.truncated() {
-			return io.ErrUnexpectedEOF
-		}
+		// Both kinds of block refuse a cut themselves: a stored one copies
+		// real bytes only, and huffman stops at the first bit past the end.
 		if final {
 			return nil
 		}
@@ -274,6 +273,9 @@ func (d *decoder) dynamic(s *state) error {
 		var val uint8
 		switch sym {
 		case 16:
+			if i == 0 && s.truncated() {
+				return io.ErrUnexpectedEOF // the 16 is made of zeros past the end
+			}
 			if i == 0 {
 				return ErrCodeLength
 			}
@@ -532,10 +534,6 @@ loop:
 					}
 					bitsleft += 8
 				}
-				if overread > maxOverread && !snap {
-					err = io.ErrUnexpectedEOF
-					break loop
-				}
 			}
 		}
 		entry := lit[bitbuf&(1<<litTableBits-1)]
@@ -548,8 +546,11 @@ loop:
 			bitbuf >>= entry & 63
 			bitsleft -= entry
 		}
-		if snap && overread > int(uint8(bitsleft))>>3 {
-			break loop // undone after the loop
+		if overread > int(uint8(bitsleft))>>3 {
+			// Nothing made of the zeros is written. With more input to come
+			// the step is undone after the loop.
+			err = io.ErrUnexpectedEOF
+			break loop
 		}
 		if entry&fLiteral != 0 {
 			if op >= len(out) {
@@ -576,6 +577,9 @@ loop:
 		oe := off[bitbuf&(1<<offTableBits-1)]
 		if oe&fExceptional != 0 {
 			if oe&fSubtable == 0 {
+				// An invalid entry says how many bits name it: consume them,
+				// for the check below that they were not all past the end.
+				bitsleft -= oe
 				err = ErrHuffman
 				break loop
 			}
@@ -583,6 +587,7 @@ loop:
 			bitsleft -= offTableBits
 			oe = off[(oe>>16)+uint32(bitbuf&(1<<((oe>>8)&63)-1))]
 			if oe&fExceptional != 0 {
+				bitsleft -= oe
 				err = ErrHuffman
 				break loop
 			}
@@ -591,8 +596,9 @@ loop:
 		bitbuf >>= oe & 63
 		bitsleft -= oe
 		offset := int(oe>>16) + int((saved&(1<<(oe&63)-1))>>((oe>>8)&63))
-		if snap && overread > int(uint8(bitsleft))>>3 {
-			break loop // undone after the loop
+		if overread > int(uint8(bitsleft))>>3 {
+			err = io.ErrUnexpectedEOF
+			break loop
 		}
 		if offset > op-base {
 			err = ErrDistance
@@ -612,11 +618,16 @@ loop:
 		}
 	}
 
-	if snap && overread > int(uint8(bitsleft))>>3 {
+	switch {
+	case overread <= int(uint8(bitsleft))>>3:
+	case snap:
 		// The last symbol ran into the zeros fed past the end of the input
 		// window: undo it, so it is decoded again once more input is there.
 		bitbuf, bitsleft, in, overread = sbit, sleft, sin, sover
 		err = errNeedInput
+	case err == ErrHuffman || err == ErrDistance:
+		// There is no more input: it is cut short, not corrupt.
+		err = io.ErrUnexpectedEOF
 	}
 	s.out, s.op, s.in = out, op, in
 	s.bitbuf, s.bitsleft, s.overread = bitbuf, uint32(uint8(bitsleft)), overread
